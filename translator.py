@@ -53,7 +53,12 @@ class TransWorker(threading.Thread):
             v = voice_map.get(f"{self.lang}-{self.voice}", "en-US-GuyNeural")
 
             out_audio = "temp_dub.mp3"
-            os.system(f'edge-tts --text "{translated}" --voice "{v}" --write-media {out_audio}')
+            subprocess.run(
+                ['edge-tts', '--text', translated, '--voice', v, '--write-media', out_audio],
+                check=True,
+                capture_output=True,
+                text=True
+            )
 
             self.signals.log.emit("5. Uniendo audio al video...")
             out_video = os.path.join(os.path.dirname(self.video), "video_doblado.mp4")

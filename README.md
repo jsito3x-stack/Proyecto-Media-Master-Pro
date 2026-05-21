@@ -2,6 +2,28 @@
 
 Proyecto de Media Master Pro.
 
+## Arranque
+
+Windows:
+
+```bat
+iniciar.bat
+```
+
+Linux:
+
+```bash
+./ejecutar.sh
+```
+
+Comando único en ambos sistemas:
+
+```bash
+python iniciar.py
+```
+
+Necesitas tener `ffmpeg` instalado y accesible en el PATH.
+
 ## Recuperar el proyecto
 
 Si pierdes la carpeta local, puedes bajarla otra vez desde GitHub con:

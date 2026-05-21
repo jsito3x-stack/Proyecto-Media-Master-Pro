@@ -1,0 +1,8 @@
+PyQt6
+requests
+pyperclip
+yt-dlp
+ffmpeg-python
+openai-whisper
+deep-translator
+edge-tts
