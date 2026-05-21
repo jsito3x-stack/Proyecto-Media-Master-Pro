@@ -1,0 +1,14 @@
+# Entrar en la carpeta y borrar entorno
+entornorm -rf entorno
+# Crear entorno
+python3 -m venv entorno
+# Activar entorno
+source entorno/bin/activate
+# Instalar librerias
+pip install PyQt6 yt-dlp requests pyperclip openai-whisper deep-translator edge-tts
+# Ejecutar proyecto
+python main.py
+
+
+# Abrir la ubicacion actual del proyecto(ver archivos y carpetas)
+xdg-open .

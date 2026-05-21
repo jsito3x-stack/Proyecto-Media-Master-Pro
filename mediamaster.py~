@@ -1,0 +1,344 @@
+import sys
+import os
+import threading
+import subprocess
+import yt_dlp
+import whisper
+from deep_translator import GoogleTranslator
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                             QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QComboBox, QProgressBar, QFileDialog, QMessageBox,
+                             QTabWidget, QPlainTextEdit)
+from PyQt6.QtCore import Qt, pyqtSignal, QObject
+
+# --- Señales para comunicación segura con la GUI ---
+class WorkerSignals(QObject):
+    finished = pyqtSignal()
+    error = pyqtSignal(str)
+    progress = pyqtSignal(int, str)
+    log = pyqtSignal(str)
+    formats_ready = pyqtSignal(list)
+
+# --- LÓGICA DE DESCARGA (MÓDULO A) ---
+class DownloadWorker(threading.Thread):
+    def __init__(self, mode, url=None, opts=None, signals=None):
+        super().__init__()
+        self.mode = mode
+        self.url = url
+        self.opts = opts
+        self.signals = signals
+
+    def run(self):
+        try:
+            if self.mode == 'fetch':
+                self.fetch_formats()
+            elif self.mode == 'download':
+                self.download_video()
+        except Exception as e:
+            self.signals.error.emit(str(e))
+
+    def fetch_formats(self):
+        ydl_opts = {'quiet': True, 'no_warnings': True}
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(self.url, download=False)
+        formats = info.get('formats', [])
+        video_formats = []
+        seen_resolutions = set()
+        for f in formats:
+            if f.get('vcodec') != 'none':
+                height = f.get('height')
+                if height and height not in seen_resolutions:
+                    label = f"{height}p"
+                    video_formats.append({'id': f['format_id'], 'label': label, 'height': height})
+                    seen_resolutions.add(height)
+        video_formats.sort(key=lambda x: x['height'], reverse=True)
+        self.signals.formats_ready.emit(video_formats)
+
+    def download_video(self):
+        def progress_hook(d):
+            if d['status'] == 'downloading':
+                percent = d.get('_percent_str', '0%')
+                try: p_val = int(float(percent.replace('%','')))
+                except: p_val = 0
+                self.signals.progress.emit(p_val, f"Descargando... {percent}")
+            elif d['status'] == 'finished':
+                self.signals.progress.emit(100, "Descarga finalizada.")
+
+        ydl_opts = {
+            'format': f'{self.opts["format_id"]}+bestaudio/best',
+            'outtmpl': os.path.join(self.opts['path'], '%(title)s.%(ext)s'),
+            'progress_hooks': [progress_hook],
+            'merge_output_format': 'mp4',
+            'quiet': True, 'no_warnings': True
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([self.url])
+        self.signals.finished.emit()
+
+# --- LÓGICA DE DOBLAJE (MÓDULO B) ---
+class DubbingWorker(threading.Thread):
+    def __init__(self, video_path, target_lang, voice_type, signals):
+        super().__init__()
+        self.video_path = video_path
+        self.target_lang = target_lang
+        self.voice_type = voice_type
+        self.signals = signals
+        self.temp_audio = "temp_original.wav"
+        self.temp_translated = "temp_translated.mp3"
+        self.final_output = "video_doblado.mp4"
+
+    def run(self):
+        try:
+            # 1. Extraer Audio
+            self.signals.log.emit("1/5 Extrayendo audio del video...")
+            self.signals.progress.emit(10, "Extrayendo audio...")
+            subprocess.run(['ffmpeg', '-y', '-i', self.video_path, '-vn', '-acodec', 'pcm_s16le', self.temp_audio],
+                           check=True, capture_output=True)
+
+            # 2. Cargar modelo Whisper y Transcribir
+            self.signals.log.emit("2/5 Cargando modelo de IA (esto puede tardar la primera vez)...")
+            self.signals.progress.emit(20, "Cargando IA...")
+            # Usamos el modelo 'base' que funciona bien en tu CPU i7
+            model = whisper.load_model("base")
+
+            self.signals.log.emit("3/5 Transcribiendo audio...")
+            self.signals.progress.emit(40, "Transcribiendo...")
+            result = model.transcribe(self.temp_audio)
+            original_text = result["text"]
+            self.signals.log.emit(f"Texto original detectado: {original_text[:50]}...")
+
+            # 3. Traducir
+            self.signals.log.emit("4/5 Traduciendo texto...")
+            self.signals.progress.emit(60, "Traduciendo...")
+            translator = GoogleTranslator(source='auto', target=self.target_lang)
+            translated_text = translator.translate(original_text)
+            self.signals.log.emit(f"Traducción: {translated_text[:50]}...")
+
+            # 4. Generar Nueva Voz (TTS)
+            self.signals.log.emit("5/5 Generando voz sintética...")
+            self.signals.progress.emit(80, "Generando voz...")
+
+            # Selección de voz según elección del usuario
+            voice_name = self.get_voice_name(self.voice_type, self.target_lang)
+
+            # Usamos edge-tts mediante comando de sistema (más estable)
+            cmd = f'edge-tts --text "{translated_text}" --voice "{voice_name}" --write-media {self.temp_translated}'
+            os.system(cmd)
+
+            # 5. Unir Audio al Video
+            self.signals.log.emit("Finalizando: Uniendo nuevo audio al video...")
+            self.signals.progress.emit(90, "Uniendo archivos...")
+
+            output_path = os.path.join(os.path.dirname(self.video_path), "video_doblado.mp4")
+            subprocess.run(['ffmpeg', '-y', '-i', self.video_path, '-i', self.temp_translated,
+                           '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', output_path],
+                           check=True, capture_output=True)
+
+            # Limpieza
+            if os.path.exists(self.temp_audio): os.remove(self.temp_audio)
+            if os.path.exists(self.temp_translated): os.remove(self.temp_translated)
+
+            self.signals.progress.emit(100, "¡Proceso completado!")
+            self.signals.log.emit(f"Video final guardado en: {output_path}")
+            self.signals.finished.emit()
+
+        except Exception as e:
+            self.signals.error.emit(f"Error en el doblaje: {str(e)}")
+
+    def get_voice_name(self, voice_type, lang):
+        # Mapeo simple de voces (se pueden añadir más)
+        voices = {
+            'es': {'masculina': 'es-ES-AlvaroNeural', 'femenina': 'es-ES-ElviraNeural'},
+            'en': {'masculina': 'en-US-GuyNeural', 'femenina': 'en-US-JennyNeural'},
+            'fr': {'masculina': 'fr-FR-HenriNeural', 'femenina': 'fr-France-DeniseNeural'},
+        }
+        return voices.get(lang, voices['es']).get(voice_type, 'es-ES-AlvaroNeural')
+
+# --- INTERFAZ GRÁFICA ---
+class MediaMasterApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("MediaMaster Pro - Suite Completa")
+        self.resize(700, 500)
+        self.signals = WorkerSignals()
+        self.available_formats = []
+        self.init_ui()
+        self.connect_signals()
+
+    def init_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QVBoxLayout()
+
+        # Pestañas
+        self.tabs = QTabWidget()
+        self.tab_download = QWidget()
+        self.tab_dubbing = QWidget()
+
+        self.tabs.addTab(self.tab_download, "📥 Descargador")
+        self.tabs.addTab(self.tab_dubbing, "🗣️ Doblaje y Traducción")
+
+        main_layout.addWidget(self.tabs)
+        central_widget.setLayout(main_layout)
+
+        # --- PESTAÑA DESCARGA ---
+        layout_dl = QVBoxLayout()
+
+        # URL Input
+        url_layout = QHBoxLayout()
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("Pega el enlace aquí...")
+        self.btn_analyze = QPushButton("Analizar")
+        url_layout.addWidget(self.url_input)
+        url_layout.addWidget(self.btn_analyze)
+
+        # Resolución y Botón
+        res_layout = QHBoxLayout()
+        self.combo_res = QComboBox()
+        self.combo_res.setPlaceholderText("Selecciona resolución")
+        self.combo_res.setEnabled(False)
+        self.btn_download = QPushButton("Descargar Video")
+        self.btn_download.setEnabled(False)
+        res_layout.addWidget(QLabel("Resolución:"))
+        res_layout.addWidget(self.combo_res)
+        res_layout.addWidget(self.btn_download)
+
+        self.progress_dl = QProgressBar()
+        self.status_dl = QLabel("Estado: Esperando URL...")
+
+        layout_dl.addLayout(url_layout)
+        layout_dl.addLayout(res_layout)
+        layout_dl.addWidget(self.progress_dl)
+        layout_dl.addWidget(self.status_dl)
+        self.tab_download.setLayout(layout_dl)
+
+        # --- PESTAÑA DOBLAJE ---
+        layout_db = QVBoxLayout()
+
+        # Selector de archivo
+        file_layout = QHBoxLayout()
+        self.label_video = QLabel("Ningún video seleccionado")
+        self.btn_select_video = QPushButton("Cargar Video Local")
+        file_layout.addWidget(self.label_video)
+        file_layout.addWidget(self.btn_select_video)
+
+        # Opciones
+        opts_layout = QHBoxLayout()
+        self.combo_lang = QComboBox()
+        self.combo_lang.addItems(["Español (es)", "Inglés (en)", "Francés (fr)", "Alemán (de)", "Italiano (it)", "Portugués (pt)"])
+        self.combo_voice = QComboBox()
+        self.combo_voice.addItems(["Masculina", "Femenina"])
+
+        opts_layout.addWidget(QLabel("Idioma Destino:"))
+        opts_layout.addWidget(self.combo_lang)
+        opts_layout.addWidget(QLabel("Tipo Voz:"))
+        opts_layout.addWidget(self.combo_voice)
+
+        # Log y Progreso
+        self.log_text = QPlainTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setPlaceholderText("Aquí aparecerá el registro del proceso de doblaje...")
+        self.progress_db = QProgressBar()
+
+        self.btn_dub = QPushButton("INICIAR TRADUCCIÓN Y DOBLAJE")
+        self.btn_dub.setStyleSheet("background-color: #2b5b84; color: white; padding: 10px; font-weight: bold;")
+
+        layout_db.addLayout(file_layout)
+        layout_db.addLayout(opts_layout)
+        layout_db.addWidget(self.log_text)
+        layout_db.addWidget(self.progress_db)
+        layout_db.addWidget(self.btn_dub)
+        self.tab_dubbing.setLayout(layout_db)
+
+    def connect_signals(self):
+        # Conexiones Descarga
+        self.btn_analyze.clicked.connect(self.start_analysis)
+        self.btn_download.clicked.connect(self.start_download)
+        self.signals.formats_ready.connect(self.populate_formats)
+
+        # Conexiones Doblaje
+        self.btn_select_video.clicked.connect(self.select_local_video)
+        self.btn_dub.clicked.connect(self.start_dubbing)
+
+        # Generales
+        self.signals.progress.connect(lambda v, t: self.update_progress(v, t))
+        self.signals.log.connect(self.add_log)
+        self.signals.finished.connect(self.on_finished)
+        self.signals.error.connect(self.show_error)
+
+    # --- Funciones Descarga ---
+    def start_analysis(self):
+        if not self.url_input.text(): return
+        self.status_dl.setText("Analizando...")
+        self.worker = DownloadWorker(mode='fetch', url=self.url_input.text(), signals=self.signals)
+        self.worker.start()
+
+    def populate_formats(self, formats):
+        self.available_formats = formats
+        self.combo_res.clear()
+        for f in formats: self.combo_res.addItem(f['label'])
+        self.combo_res.setEnabled(True)
+        self.btn_download.setEnabled(True)
+        self.status_dl.setText("Formatos cargados.")
+
+    def start_download(self):
+        idx = self.combo_res.currentIndex()
+        if idx < 0: return
+        fmt_id = self.available_formats[idx]['id']
+        path = os.path.expanduser("~") # Descarga en carpeta usuario por defecto
+        self.btn_download.setEnabled(False)
+        self.status_dl.setText("Iniciando descarga...")
+        self.worker = DownloadWorker(mode='download', url=self.url_input.text(),
+                                     opts={'format_id': fmt_id, 'path': path}, signals=self.signals)
+        self.worker.start()
+
+    # --- Funciones Doblaje ---
+    def select_local_video(self):
+        file_name, _ = QFileDialog.getOpenFileName(self, "Abrir Video", "", "Archivos de Video (*.mp4 *.mkv *.avi)")
+        if file_name:
+            self.video_file = file_name
+            self.label_video.setText(os.path.basename(file_name))
+
+    def start_dubbing(self):
+        if not hasattr(self, 'video_file'):
+            QMessageBox.warning(self, "Error", "Selecciona un archivo de video primero.")
+            return
+
+        self.btn_dub.setEnabled(False)
+        self.log_text.clear()
+
+        # Obtener código de idioma (ej: 'es' de 'Español (es)')
+        lang_text = self.combo_lang.currentText()
+        lang_code = lang_text.split('(')[1].replace(')', '')
+        voice_type = self.combo_voice.currentText().lower()
+
+        self.worker = DubbingWorker(self.video_file, lang_code, voice_type, self.signals)
+        self.worker.start()
+
+    # --- Helpers ---
+    def update_progress(self, val, text):
+        # Detectar en qué pestaña estamos actualizando
+        if self.tabs.currentIndex() == 0:
+            self.progress_dl.setValue(val)
+            self.status_dl.setText(text)
+        else:
+            self.progress_db.setValue(val)
+
+    def add_log(self, text):
+        self.log_text.appendPlainText(text)
+
+    def on_finished(self):
+        QMessageBox.information(self, "Éxito", "Proceso finalizado correctamente.")
+        self.btn_download.setEnabled(True)
+        self.btn_dub.setEnabled(True)
+
+    def show_error(self, msg):
+        QMessageBox.critical(self, "Error", msg)
+        self.btn_download.setEnabled(True)
+        self.btn_dub.setEnabled(True)
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = MediaMasterApp()
+    window.show()
+    sys.exit(app.exec())
