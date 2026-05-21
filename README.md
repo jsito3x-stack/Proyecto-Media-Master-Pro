@@ -22,7 +22,7 @@ Comando único en ambos sistemas:
 python iniciar.py
 ```
 
-Necesitas tener `ffmpeg` instalado y accesible en el PATH.
+El lanzador intenta detectar e instalar `ffmpeg` automáticamente si encuentra un gestor compatible en el sistema.
 
 ## Recuperar el proyecto
 
