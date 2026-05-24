@@ -18,9 +18,11 @@ def get_python_cmd():
 
 def get_venv_dir():
     if SYSTEM == "windows":
-        base_dir = os.path.join(os.environ.get("LOCALAPPDATA", ROOT_DIR), "MediaMasterPro")
-        os.makedirs(base_dir, exist_ok=True)
-        return os.path.join(base_dir, "venv")
+        # Ruta corta para evitar errores de Windows por longitud de ruta.
+        preferred = os.environ.get("MEDIAMASTER_VENV", r"C:\venvs\mediamaster")
+        if os.path.isabs(preferred):
+            return preferred
+        return os.path.join(ROOT_DIR, preferred)
     return os.path.join(ROOT_DIR, ".venv")
 
 

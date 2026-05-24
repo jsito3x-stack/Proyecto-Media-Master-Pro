@@ -36,62 +36,60 @@ class InfoWorker(threading.Thread):
         self.signals = signals
         self.item_widget = item_widget
 
-        def run(self):
-            try:
-                logging.info(f"🔍 Analizando URL: {self.url}")
+    def run(self):
+        try:
+            logging.info(f"🔍 Analizando URL: {self.url}")
 
-                ydl_opts = {
-                    'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-                    'quiet': True,
-                    'no_warnings': False,
-                    'extract_flat': True,
-                    'noplaylist': True,
-                    'nocheckcertificate': True,
-                    'remote_components': ['ejs:github'],
-                    'js_runtimes': ['deno', 'node'],
-                    'prefer_free_formats': False,
-                    'cookiefile': None,
-                    'cookiesfrombrowser': (BROWSER_TYPE,) if BROWSER_TYPE else None
-                }
+            ydl_opts = {
+                'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+                'quiet': True,
+                'no_warnings': False,
+                'extract_flat': True,
+                'noplaylist': True,
+                'nocheckcertificate': True,
+                'remote_components': ['ejs:github'],
+                'js_runtimes': {'deno': {}, 'node': {}},
+                'prefer_free_formats': False,
+                'cookiefile': None,
+                'cookiesfrombrowser': (BROWSER_TYPE,) if BROWSER_TYPE else None
+            }
 
-                logging.info(f"🌐 Usando navegador para cookies: {BROWSER_TYPE}")
+            logging.info(f"🌐 Usando navegador para cookies: {BROWSER_TYPE}")
 
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    logging.info("📡 Extrayendo información de los servidores de YouTube...")
-                    info = ydl.extract_info(self.url, download=False)
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                logging.info("📡 Extrayendo información de los servidores de YouTube...")
+                info = ydl.extract_info(self.url, download=False)
 
-                # --- DIAGNÓSTICO DE FORMATOS ---
-                formats = info.get('formats', [])
-                logging.info(f"📊 Formatos totales encontrados: {len(formats)}")
+            formats = info.get('formats', [])
+            logging.info(f"📊 Formatos totales encontrados: {len(formats)}")
 
-                video_formats = [f for f in formats if f.get('vcodec') != 'none' and f.get('height')]
-                logging.info(f"🎬 Formatos de video válidos: {len(video_formats)}")
+            video_formats = [f for f in formats if f.get('vcodec') != 'none' and f.get('height')]
+            logging.info(f"🎬 Formatos de video válidos: {len(video_formats)}")
 
-                for f in video_formats[:5]:
-                    logging.debug(f"   - ID: {f['format_id']} | Res: {f.get('height')}p | Ext: {f['ext']} | Codec: {f.get('vcodec')}")
+            for f in video_formats[:5]:
+                logging.debug(f"   - ID: {f['format_id']} | Res: {f.get('height')}p | Ext: {f['ext']} | Codec: {f.get('vcodec')}")
 
-                if not video_formats:
-                    logging.warning("⚠️ No se encontraron formatos de video. ¿Es un video privado o solo audio?")
+            if not video_formats:
+                logging.warning("⚠️ No se encontraron formatos de video. ¿Es un video privado o solo audio?")
 
-                self.item_widget.video_info = info
-                self.item_widget.url = self.url
+            self.item_widget.video_info = info
+            self.item_widget.url = self.url
 
-                # Miniatura
-                thumb = info.get('thumbnail')
-                if thumb:
-                    try:
-                        data = requests.get(thumb).content
-                        pix = QPixmap()
-                        pix.loadFromData(data)
-                        self.signals.thumbnail_ready.emit(self.item_widget, pix)
-                    except Exception as e:
-                        logging.warning(f"🖼️ No se pudo cargar la miniatura: {e}")
+            thumb = info.get('thumbnail')
+            if thumb:
+                try:
+                    data = requests.get(thumb).content
+                    pix = QPixmap()
+                    pix.loadFromData(data)
+                    self.signals.thumbnail_ready.emit(self.item_widget, pix)
+                except Exception as e:
+                    logging.warning(f"🖼️ No se pudo cargar la miniatura: {e}")
 
-                self.signals.info_ready.emit(self.item_widget)
+            self.signals.info_ready.emit(self.item_widget)
 
-            except Exception as e:
-                logging.error(f"❌ Error crítico analizando URL: {e}", exc_info=True)
-                self.signals.error.emit(f"Error analizando URL: {str(e)}")
+        except Exception as e:
+            logging.error(f"❌ Error crítico analizando URL: {e}", exc_info=True)
+            self.signals.error.emit(f"Error analizando URL: {str(e)}")
 
 
 # --- WORKER DE DESCARGA (Decisión Inteligente) ---
@@ -211,7 +209,7 @@ class DownloadWorker(threading.Thread):
 
             # --- SOPORTE ANTI-BLOQUEO Y VELOCIDAD ---
             'remote_components': ['ejs:github'],
-            'js_runtimes': ['deno', 'node'],
+            'js_runtimes': {'deno': {}, 'node': {}},
 
             # --- COOKIES Y NAVEGADOR ---
             'cookiesfrombrowser': (BROWSER_TYPE,) if BROWSER_TYPE else None,
@@ -255,7 +253,7 @@ class DownloadWorker(threading.Thread):
 
             # --- SOPORTE ANTI-BLOQUEO Y VELOCIDAD (Crítico) ---
             'remote_components': ['ejs:github'],
-            'js_runtimes': ['deno', 'node'],
+            'js_runtimes': {'deno': {}, 'node': {}},
 
             # --- COOKIES Y SEGURIDAD ---
             'cookiesfrombrowser': (BROWSER_TYPE,) if BROWSER_TYPE else None,
@@ -466,7 +464,6 @@ class VideoCard(QFrame):
 
     def show_menu(self):
         m = QMenu(self)
-        m.setStyleSheet("QMenu { background-color: #192a56; color: white; } QMenu::item:selected { background-color: #4a69bd; }")
         a1 = m.addAction("❌ Quitar de la lista")
         act = m.exec(self.btn_menu.mapToGlobal(self.btn_menu.rect().bottomLeft()))
 
@@ -490,6 +487,7 @@ class DownloaderWidget(QWidget):
         self.signals.finished.connect(self.on_done)
         self.signals.error.connect(lambda m: QMessageBox.critical(self, "Error", m))
         self.items = []
+        self.custom_save_path = ""
         self.init_ui()
 
     def init_ui(self):
@@ -563,8 +561,15 @@ class DownloaderWidget(QWidget):
         # Fila 3: Guardar
         row3 = QHBoxLayout()
         row3.addWidget(QLabel("Guardar en:"))
-        self.combo_save = make_combo(["Videos", "Descargas", "Documentos", "Navegar..."], 130)
+        self.combo_save = make_combo(["Videos", "Descargas", "Documentos", "📁 Elegir carpeta"], 130)
+        self.combo_save.currentTextChanged.connect(self.on_save_option_changed)
         row3.addWidget(self.combo_save)
+
+        self.lbl_save_path = QLabel()
+        self.lbl_save_path.setObjectName("MetaLabel")
+        self.lbl_save_path.setWordWrap(True)
+        row3.addWidget(self.lbl_save_path, 1)
+
         row3.addStretch()
 
         btn_add = QPushButton("➕ AÑADIR A LISTA")
@@ -589,6 +594,7 @@ class DownloaderWidget(QWidget):
         main_layout.addWidget(scroll)
 
         self.setLayout(main_layout)
+        self.update_save_path_label()
 
     def paste_link(self):
         txt = QApplication.clipboard().text()
@@ -598,12 +604,39 @@ class DownloaderWidget(QWidget):
         else:
             QMessageBox.warning(self, "Portapapeles", "No hay enlace válido.")
 
+    def resolve_standard_path(self, txt):
+        if txt == "Videos":
+            return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
+        if txt == "Descargas":
+            return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        if txt == "Documentos":
+            return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        return ""
+
     def get_path(self):
         txt = self.combo_save.currentText()
-        if txt == "Videos": return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
-        if txt == "Descargas": return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-        if txt == "Navegar...": return QFileDialog.getExistingDirectory(self, "Carpeta")
-        return os.path.expanduser("~")
+        if txt == "📁 Elegir carpeta":
+            return self.custom_save_path or os.path.expanduser("~")
+
+        path = self.resolve_standard_path(txt)
+        return path or os.path.expanduser("~")
+
+    def update_save_path_label(self):
+        self.lbl_save_path.setText(self.get_path())
+
+    def on_save_option_changed(self, txt):
+        if txt == "📁 Elegir carpeta":
+            initial_dir = self.custom_save_path or self.resolve_standard_path("Descargas") or os.path.expanduser("~")
+            options = QFileDialog.Option.ShowDirsOnly
+            selected_dir = QFileDialog.getExistingDirectory(self, "Selecciona la carpeta de destino", initial_dir, options=options)
+            if selected_dir:
+                self.custom_save_path = selected_dir
+            else:
+                fallback_text = "Descargas"
+                self.combo_save.blockSignals(True)
+                self.combo_save.setCurrentText(fallback_text)
+                self.combo_save.blockSignals(False)
+        self.update_save_path_label()
 
     def add_video(self):
         url = self.input_url.text().strip()

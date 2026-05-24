@@ -133,7 +133,7 @@ class TranslatorWidget(QWidget):
         # Log
         self.log_text = QPlainTextEdit()
         self.log_text.setReadOnly(True)
-        self.log_text.setStyleSheet("background-color: #0f2027; color: #00d2d3; border-radius: 8px; padding: 10px;")
+        self.log_text.setObjectName("TranslatorLog")
         layout.addWidget(self.log_text)
 
         self.setLayout(layout)

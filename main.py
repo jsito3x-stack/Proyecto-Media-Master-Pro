@@ -13,13 +13,14 @@ from PyQt6.QtGui import QTextCursor, QFont
 import styles
 from downloader import DownloaderWidget
 from translator import TranslatorWidget
+from video_enhancer import VideoEnhancerWidget
 
 # --- CONFIGURACIÓN GLOBAL DE LOGS ---
 log_path = os.path.join(os.path.dirname(__file__), 'mediamaster.log')
 logging.basicConfig(
     level=logging.DEBUG,
     filename=log_path,
-    filemode='a',
+    filemode='w',
     format='%(asctime)s - [%(levelname)s] - %(message)s',
     encoding='utf-8',
     force=True
@@ -35,21 +36,13 @@ class LogWidget(QWidget):
 
         # Título de la sección
         self.label = QLabel("📋 Registro de Actividad del Sistema")
-        self.label.setStyleSheet("font-size: 18px; font-weight: bold; color: #5fa8ff; margin-bottom: 10px;")
+        self.label.setObjectName("LogTitle")
         layout.addWidget(self.label)
 
         # 1. Pantalla de texto (Estilo Terminal)
         self.log_display = QTextEdit()
         self.log_display.setReadOnly(True)
-        self.log_display.setStyleSheet("""
-            background-color: #050a14;
-            color: #00ff00;
-            font-family: 'Consolas', 'Monospace', monospace;
-            font-size: 13px;
-            border: 2px solid #1e3a5f;
-            border-radius: 10px;
-            padding: 10px;
-        """)
+        self.log_display.setObjectName("LogConsole")
         layout.addWidget(self.log_display)
 
         # 2. Botones de Control Inferiores
@@ -103,11 +96,8 @@ class MediaMasterApp(QMainWindow):
         logging.info("Iniciando MediaMaster Pro...")
 
         self.setWindowTitle("MediaMaster Pro")
-        self.setMinimumSize(1100, 800) # Tamaño más generoso
-
-        # Aplicar el estilo global
-        if hasattr(styles, 'STYLESHEET'):
-            self.setStyleSheet(styles.STYLESHEET)
+        self.setMinimumSize(1100, 1000)
+        self.resize(1360, 940)
 
         # Crear el contenedor de pestañas
         self.tabs = QTabWidget()
@@ -116,11 +106,13 @@ class MediaMasterApp(QMainWindow):
         # Instanciar tus Widgets
         self.downloader = DownloaderWidget()
         self.translator = TranslatorWidget()
+        self.enhancer = VideoEnhancerWidget()
         self.log_view = LogWidget()
 
         # Añadir pestañas
         self.tabs.addTab(self.downloader, "📥 Descargador Universal")
         self.tabs.addTab(self.translator, "🗣️ Doblaje y Traducción")
+        self.tabs.addTab(self.enhancer, "🎛️ Mejora de Video")
         self.tabs.addTab(self.log_view, "📋 Registro de Sistema")
 
         # Refresco automático al cambiar de pestaña
@@ -130,15 +122,18 @@ class MediaMasterApp(QMainWindow):
         logging.info("Interfaz cargada correctamente.")
 
     def on_tab_change(self, index):
-        if index == 2:
+        if index == 3:
             self.log_view.refresh_logs()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
 
+    if hasattr(styles, 'STYLESHEET'):
+        app.setStyleSheet(styles.STYLESHEET)
+
     # Ajustar fuente global ligeramente para Ubuntu
-    font = QFont("Segoe UI", 10)
+    font = QFont("Segoe UI", 11)
     app.setFont(font)
 
     try:
